@@ -704,13 +704,13 @@ window.openOvertimeOnlyModal = (siteId) => {
           </div>
           <button class="link-btn" onclick="addQuickWorkerOtOnly()">＋ 作業員をその場で追加</button>
         </div>
-        <div class="field">
-          <label>残業時間（H）</label>
-          <select class="plain" id="otOnlyHours" style="width:100%;">${otOptions}</select>
-        </div>
         <div class="toggle-row">
           <span>夜間作業だった</span>
           <label class="switch"><input type="checkbox" id="otOnlyNight" checked><span class="slider"></span></label>
+        </div>
+        <div class="field">
+          <label>残業時間（H）　※タップでそのまま保存します</label>
+          ${hoursPickerHtml("otOnlyHours", 2, OT_HOUR_VALUES, `saveOvertimeOnly('${siteId}')`)}
         </div>
         <div class="btnbar">
           <button class="btn ghost" onclick="closeModal()">キャンセル</button>
@@ -806,9 +806,7 @@ window.openEntryModal = (siteId) => {
       </div>
       <div class="field" id="customHoursField" style="display:none;">
         <label>今日の時間（H）　※ここで選んだ作業員だけに適用されます</label>
-        <select class="plain" id="customHoursInput" style="width:100%; margin-bottom:12px;">
-          ${Array.from({length:25}, (_,i)=>i*0.5).map(v=>`<option value="${v}" ${v===todayHoursFor(site, state.currentDate, state.manualHoliday[ymd(state.currentDate)])?'selected':''}>${v}H</option>`).join("")}
-        </select>
+        ${hoursPickerHtml("customHoursInput", todayHoursFor(site, state.currentDate, state.manualHoliday[ymd(state.currentDate)]), DAY_HOUR_VALUES)}
         <div class="row between" style="margin-bottom:6px;">
           <label style="margin:0;">時間を変える人だけタップ（他の人は通常時間のまま）</label>
           <button type="button" class="link-btn" onclick="toggleAllChips('custom-hours-chips')">全員選択/解除</button>
@@ -832,21 +830,20 @@ window.openEntryModal = (siteId) => {
       </div>
       <div class="toggle-row">
         <span>残業がある人がいる</span>
-        <label class="switch"><input type="checkbox" id="otToggle" onchange="onOtToggle()"><span class="slider"></span></label>
+        <input type="checkbox" id="otToggle" hidden>
+        <button type="button" class="chip" id="otToggleBtn" onclick="pushOtToggle()">残業あり</button>
       </div>
       <div class="field" id="overtimeField" style="display:none;">
-        <label>残業時間（H）</label>
-        <select class="plain" id="overtimeInput" style="width:100%; margin-bottom:12px;">
-          ${Array.from({length:25}, (_,i)=>i*0.5).map(v=>`<option value="${v}" ${v===1?'selected':''}>${v}H</option>`).join("")}
-        </select>
         <div class="footer-note" style="margin:-2px 0 6px;">「作業員」で選んでいない人をここだけでタップすると、出勤扱いにせず残業だけを記録できます（例：吉原さんが日当なしで残業だけ入る時）。</div>
         <div class="row between" style="margin-bottom:6px;">
           <label style="margin:0;">残業する人だけタップ（他の人は通常時間のまま入ります）</label>
           <button type="button" class="link-btn" onclick="toggleAllChips('ot-chips')">全員選択/解除</button>
         </div>
-        <div class="worker-list" id="ot-chips">
+        <div class="worker-list" id="ot-chips" style="margin-bottom:12px;">
           ${siteWorkers.map(w=>`<span class="chip" data-id="${w.id}" onclick="toggleChip(this)">${w.name}</span>`).join("")}
         </div>
+        <label>残業時間（H）</label>
+        ${hoursPickerHtml("overtimeInput", 1, OT_HOUR_VALUES)}
       </div>
       <div class="toggle-row">
         <span>昼も夜も入った人がいる（2日分）</span>
@@ -926,6 +923,30 @@ window.showAllWorkers = (siteId) => {
 };
 window.closeModal = () => { modalRoot.innerHTML = ""; };
 window.toggleChip = (el) => { el.classList.toggle("on"); };
+// 時間をプルダウンで探さず、全部並べてタップで選ぶピッカー（飲食店の注文タブレット方式）
+// onPick: チップをタップした後に実行する処理名＋引数（例 "saveEntryEdit('xxx')"）。残業だけ登録／残業編集ではタップ＝保存完了にする。
+function hoursPickerHtml(inputId, selected, values, onPick){
+  const vals = [...values];
+  const sel = selected||0;
+  if(sel>0 && !vals.some(v=>Math.abs(v-sel)<0.01)){ vals.push(sel); vals.sort((a,b)=>a-b); }
+  return `<div class="worker-list" style="margin-bottom:4px;">${vals.map(v=>`<span class="chip ${Math.abs(v-sel)<0.01?'on':''}" onclick="pickHours('${inputId}',${v},this${onPick?`,\`${onPick}\``:''})">${v}H</span>`).join("")}</div><input type="hidden" id="${inputId}" value="${sel}">`;
+}
+window.pickHours = (inputId, v, el, onPick) => {
+  const input = document.getElementById(inputId);
+  if(input) input.value = v;
+  const wrap = el.parentElement;
+  if(wrap) wrap.querySelectorAll(".chip").forEach(c=>c.classList.remove("on"));
+  el.classList.add("on");
+  if(onPick){
+    const m = onPick.match(/^(\w+)\((.*)\)$/);
+    if(m && typeof window[m[1]]==="function"){
+      const arg = m[2].replace(/^'|'$/g,"");
+      window[m[1]](arg);
+    }
+  }
+};
+const OT_HOUR_VALUES = [0.5,1,1.5,2,2.5,3,3.5,4,4.5,5];
+const DAY_HOUR_VALUES = [0,1,1.5,2,2.5,3,3.5,4,4.5,5,5.5,6,6.5,7,7.5,8];
 window.toggleAllChips = (id, bandId) => {
   const container = bandId ? document.querySelector(`[data-band-chips="${bandId}"]`) : document.getElementById(id);
   if(!container) return;
@@ -940,6 +961,13 @@ window.onNightToggle = () => {
 window.onOtToggle = () => {
   const on = document.getElementById("otToggle").checked;
   document.getElementById("overtimeField").style.display = on ? "block":"none";
+  const btn = document.getElementById("otToggleBtn");
+  if(btn) btn.classList.toggle("on", on);
+};
+window.pushOtToggle = () => {
+  const cb = document.getElementById("otToggle");
+  cb.checked = !cb.checked;
+  window.onOtToggle();
 };
 window.onCustomHoursToggle = () => {
   const on = document.getElementById("customHoursToggle").checked;
@@ -1154,11 +1182,12 @@ window.openEntryEdit = (entryId) => {
         </div>
         <div class="toggle-row">
           <span>残業がある</span>
-          <label class="switch"><input type="checkbox" id="editOtToggle" ${e.overtime?'checked':''} onchange="onEditOtToggle()"><span class="slider"></span></label>
+          <input type="checkbox" id="editOtToggle" ${e.overtime?'checked':''} hidden>
+          <button type="button" class="chip ${e.overtime?'on':''}" id="editOtBtn" onclick="pushEditOtToggle()">残業あり</button>
         </div>
         <div class="field" id="editOvertimeField" style="display:${e.overtime?'block':'none'};">
-          <label>残業時間（H）</label>
-          <select class="plain" id="editOvertimeInput" style="width:100%;">${otOptions}</select>
+          <label>残業時間（H）　※タップでそのまま保存します</label>
+          ${hoursPickerHtml("editOvertimeInput", e.overtime||1, OT_HOUR_VALUES, `saveEntryEdit('${entryId}')`)}
         </div>
         <div class="btnbar">
           <button class="btn ghost" onclick="closeModal()">キャンセル</button>
@@ -1171,6 +1200,13 @@ window.openEntryEdit = (entryId) => {
 window.onEditOtToggle = () => {
   const on = document.getElementById("editOtToggle").checked;
   document.getElementById("editOvertimeField").style.display = on ? "block" : "none";
+  const btn = document.getElementById("editOtBtn");
+  if(btn) btn.classList.toggle("on", on);
+};
+window.pushEditOtToggle = () => {
+  const cb = document.getElementById("editOtToggle");
+  cb.checked = !cb.checked;
+  window.onEditOtToggle();
 };
 window.saveEntryEdit = async (entryId) => {
   const found = findEntryAnyMonth(entryId);

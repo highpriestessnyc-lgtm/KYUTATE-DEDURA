@@ -921,7 +921,16 @@ window.showAllWorkers = (siteId) => {
     });
   });
 };
-window.closeModal = () => { modalRoot.innerHTML = ""; };
+window.closeModal = () => {
+  modalRoot.innerHTML = "";
+  // 作業員明細を閉じて名簿に戻る時は、開く前に見ていた位置へ戻す（最初に飛ばない）
+  if(window._detailScrollY != null){
+    const y = window._detailScrollY;
+    window._detailScrollY = null;
+    window._detailWorkerId = null;
+    requestAnimationFrame(()=> window.scrollTo(0, y));
+  }
+};
 window.toggleChip = (el) => { el.classList.toggle("on"); };
 // 時間をプルダウンで探さず、全部並べてタップで選ぶピッカー（飲食店の注文タブレット方式）
 // onPick: チップをタップした後に実行する処理名＋引数（例 "saveEntryEdit('xxx')"）。残業だけ登録／残業編集ではタップ＝保存完了にする。
@@ -1168,11 +1177,13 @@ window.openEntryEdit = (entryId) => {
   const found = findEntryAnyMonth(entryId);
   if(!found) return;
   const e = found.entry;
+  // 作業員明細（最終チェック）から開いた場合は、保存後にその作業員の明細へ戻る
+  window._editReturnDetailId = (document.getElementById("workerDetailModal") && window._detailWorkerId===e.workerId) ? e.workerId : null;
   const site = state.sites.find(s=>s.id===e.siteId);
   const otOptions = Array.from({length:25}, (_,i)=>i*0.5)
     .map(v=>`<option value="${v}" ${Math.abs(v-(e.overtime||0))<0.01?'selected':''}>${v}H</option>`).join("");
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal-backdrop" onclick="if(event.target===this) closeEntryEdit()">
       <div class="modal">
         <h3>${e.workerName}</h3>
         <div class="modal-sub">${site?site.name:'?'}　／　${e.date}${e.hours!=null?`　／　通常${e.hours}H`:''}</div>
@@ -1190,12 +1201,18 @@ window.openEntryEdit = (entryId) => {
           ${hoursPickerHtml("editOvertimeInput", e.overtime||1, OT_HOUR_VALUES, `saveEntryEdit('${entryId}')`)}
         </div>
         <div class="btnbar">
-          <button class="btn ghost" onclick="closeModal()">キャンセル</button>
+          <button class="btn ghost" onclick="closeEntryEdit()">キャンセル</button>
           <button class="btn primary" onclick="saveEntryEdit('${entryId}')">保存する</button>
         </div>
       </div>
     </div>
   `;
+};
+window.closeEntryEdit = () => {
+  const backId = window._editReturnDetailId;
+  window._editReturnDetailId = null;
+  if(backId){ openWorkerDetail(backId); }
+  else{ closeModal(); }
 };
 window.onEditOtToggle = () => {
   const on = document.getElementById("editOtToggle").checked;
@@ -1218,8 +1235,16 @@ window.saveEntryEdit = async (entryId) => {
     await sb(`demen_entries?id=eq.${entryId}`, {method:"PATCH", prefer:"return=minimal", body:{night, overtime}});
     found.entry.night = night;
     found.entry.overtime = overtime;
-    closeModal();
-    render();
+    const backId = window._editReturnDetailId;
+    window._editReturnDetailId = null;
+    if(backId){
+      // 最終チェック中: 名簿に戻らず、その作業員の明細を開き直す（残業チェックが終わるまで居続ける）
+      render();
+      openWorkerDetail(backId);
+    }else{
+      closeModal();
+      render();
+    }
   }catch(e){ reportError("出勤データの更新", e); }
 };
 
@@ -1357,6 +1382,9 @@ window.setOvertimeWageRate = async (val) => {
   renderReport();
 };
 window.openWorkerDetail = (workerId) => {
+  // 最終チェック用: この作業員の明細を開いている間は、残業を直しても元の名簿に戻さない
+  if(window._detailWorkerId !== workerId) window._detailScrollY = window.scrollY;
+  window._detailWorkerId = workerId;
   const monthKey = state.reportMonth;
   const entries = (state.entries[monthKey]||[]).filter(e=>e.workerId===workerId).sort((a,b)=>a.date.localeCompare(b.date));
   const workerAdjustments = (state.adjustments[monthKey]||[]).filter(a=>a.workerId===workerId);
@@ -1388,7 +1416,7 @@ window.openWorkerDetail = (workerId) => {
   const estimatedPay = (totalHours - holidayHours) * wage + (totalOvertime + holidayHours) * overtimeWage;
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal-backdrop" id="workerDetailModal" onclick="if(event.target===this) closeModal()">
       <div class="modal">
         <h3>${name}</h3>
         <div class="modal-sub">${state.reportMonth} の出勤内訳</div>

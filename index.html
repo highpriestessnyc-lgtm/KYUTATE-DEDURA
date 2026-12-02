@@ -713,7 +713,7 @@ window.openOvertimeOnlyModal = (siteId) => {
         </div>
         <div class="field">
           <label>残業時間（H）　※タップでそのまま保存します</label>
-          ${hoursPickerHtml("otOnlyHours", 2, OT_HOUR_VALUES, `saveOvertimeOnly('${siteId}')`)}
+          ${hoursPickerHtml("otOnlyHours", 2, otValuesFor(site), `saveOvertimeOnly('${siteId}')`)}
         </div>
         <div class="btnbar">
           <button class="btn ghost" onclick="closeModal()">キャンセル</button>
@@ -846,7 +846,7 @@ window.openEntryModal = (siteId) => {
           ${siteWorkers.map(w=>`<span class="chip" data-id="${w.id}" onclick="toggleChip(this)">${w.name}</span>`).join("")}
         </div>
         <label>残業時間（H）</label>
-        ${hoursPickerHtml("overtimeInput", 1, OT_HOUR_VALUES)}
+        ${hoursPickerHtml("overtimeInput", 1, otValuesFor(site))}
       </div>
       <div class="toggle-row">
         <span>昼も夜も入った人がいる（2日分）</span>
@@ -958,6 +958,12 @@ window.pickHours = (inputId, v, el, onPick) => {
   }
 };
 const OT_HOUR_VALUES = [0.5,1,1.5,2,2.5,3,3.5,4,4.5,5];
+// 警備の現場だけ残業が長い（14Hまである）ので、警備だけ0.5刻みで14Hまで出す
+const OT_HOUR_VALUES_LONG = Array.from({length:28}, (_,i)=>(i+1)*0.5);
+function otValuesFor(site){
+  if(site && ((site.category||"").includes("警備") || (site.name||"").includes("警備"))) return OT_HOUR_VALUES_LONG;
+  return OT_HOUR_VALUES;
+}
 const DAY_HOUR_VALUES = [0,1,1.5,2,2.5,3,3.5,4,4.5,5,5.5,6,6.5,7,7.5,8];
 window.toggleAllChips = (id, bandId) => {
   const container = bandId ? document.querySelector(`[data-band-chips="${bandId}"]`) : document.getElementById(id);
@@ -1201,7 +1207,7 @@ window.openEntryEdit = (entryId) => {
         </div>
         <div class="field" id="editOvertimeField" style="display:${e.overtime?'block':'none'};">
           <label>残業時間（H）　※タップでそのまま保存します</label>
-          ${hoursPickerHtml("editOvertimeInput", e.overtime||1, OT_HOUR_VALUES, `saveEntryEdit('${entryId}')`)}
+          ${hoursPickerHtml("editOvertimeInput", e.overtime||1, otValuesFor(site), `saveEntryEdit('${entryId}')`)}
         </div>
         <div class="btnbar">
           <button class="btn ghost" onclick="closeEntryEdit()">キャンセル</button>

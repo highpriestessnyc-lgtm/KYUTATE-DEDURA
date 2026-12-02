@@ -136,6 +136,9 @@
     padding:9px 0; border-bottom:1px solid var(--line); font-size:13px;
   }
   .entry-row:last-child{ border-bottom:none; }
+  .entry-row.flash{ background:rgba(255,176,0,.28); border-radius:8px; transition:background .8s; }
+  .jump-link{ cursor:pointer; }
+  .jump-link:active{ opacity:.6; }
   .entry-row .who{ font-weight:600; }
   .entry-row .detail{ color:var(--sub); font-size:12px; }
   .tag{
@@ -506,7 +509,7 @@ function renderEntry(){
     html += `<div class="cat-label">この日の入力済み一覧（残業を入れる時もここから）</div><div class="card">`;
     dayEntries.forEach(e=>{
       const site = state.sites.find(s=>s.id===e.siteId);
-      html += `<div class="entry-row">
+      html += `<div class="entry-row" id="day-entry-${e.id}">
         <div>
           <span class="who">${e.workerName}</span>
           <span class="detail">${site?site.name:'?'}</span>
@@ -1381,6 +1384,26 @@ window.setOvertimeWageRate = async (val) => {
   await saveSetting("overtimeWageRate", num);
   renderReport();
 };
+// 月次明細の日付タップ → その日の入力タブへジャンプし、その人の行を光らせる
+window.jumpToDayEntry = async (entryId, dateStr) => {
+  const parts = dateStr.split("-").map(Number);
+  window._detailScrollY = null;
+  window._detailWorkerId = null;
+  closeModal();
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active", b.dataset.tab==="entry"));
+  state.tab = "entry";
+  state.currentDate = new Date(parts[0], parts[1]-1, parts[2]);
+  await loadEntriesForMonth(ym(state.currentDate));
+  render();
+  requestAnimationFrame(()=>{
+    const el = document.getElementById(`day-entry-${entryId}`);
+    if(el){
+      el.scrollIntoView({block:"center", behavior:"smooth"});
+      el.classList.add("flash");
+      setTimeout(()=>{ el.classList.remove("flash"); }, 2800);
+    }
+  });
+};
 window.openWorkerDetail = (workerId) => {
   // 最終チェック用: この作業員の明細を開いている間は、残業を直しても元の名簿に戻さない
   if(window._detailWorkerId !== workerId) window._detailScrollY = window.scrollY;
@@ -1441,11 +1464,12 @@ window.openWorkerDetail = (workerId) => {
         </div>`).join("")}
         ` : ''}
         <div class="section-title" style="font-size:14px;">明細</div>
+        <div class="footer-note" style="margin:-4px 0 6px;">日付をタップすると、その日の入力画面のその人のところへジャンプします（直したい時に）。</div>
         ${entries.map(e=>{
           const site = state.sites.find(s=>s.id===e.siteId);
           return `<div class="entry-row">
-            <div>
-              <span class="who">${e.date.slice(5)}</span>
+            <div class="jump-link" onclick="jumpToDayEntry('${e.id}','${e.date}')" title="その日の入力へジャンプ">
+              <span class="who" style="text-decoration:underline;">${e.date.slice(5)}</span>
               <span class="detail">${site?site.name:'?'}</span>
               ${e.hours!=null?`<span class="detail">・${e.hours}H</span>`:''}
               ${e.night?`<span class="tag night">夜間</span>`:''}

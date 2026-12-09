@@ -469,6 +469,8 @@ function renderEntry(){
       const th = todayHoursFor(s, d, manualH);
       const todayLabel = th!=null ? (th===0 ? "・今日は休み" : `・今日${th}H`) : "";
       const canQuick = state.quickMode && (s.rule.type==="fixed" || s.rule.type==="weekday" || s.rule.type==="day") && s.assignedWorkers && s.assignedWorkers.length>0;
+      // TOPの「全員出勤」ボタン: 担当リストがある現場だけ（無い現場だと全社員を登録してしまうため）。今日が休み(0H)の日は出さない
+      const canAll = (s.rule.type==="fixed" || s.rule.type==="weekday" || s.rule.type==="day") && s.assignedWorkers && s.assignedWorkers.length>0 && th!==0;
 
       if(canQuick){
         const doneIds = new Set(doneEntries.map(e=>e.workerId));
@@ -486,7 +488,10 @@ function renderEntry(){
               </span>`).join("")}
             <span class="chip" style="border-style:dashed;" onclick="event.stopPropagation();quickAddToRoster('${s.id}')">＋追加</span>
           </div>
-          <button type="button" class="link-btn" style="margin-top:8px;" onclick="event.stopPropagation();openOvertimeOnlyModal('${s.id}')">🌙 残業だけ登録（出勤扱いにしない）</button>
+          <div class="row" style="gap:10px; margin-top:8px;">
+            ${canAll?`<button type="button" class="chip" onclick="event.stopPropagation();quickAllPresent('${s.id}')">全員出勤</button>`:''}
+            <button type="button" class="link-btn" onclick="event.stopPropagation();openOvertimeOnlyModal('${s.id}')">🌙 残業だけ登録（出勤扱いにしない）</button>
+          </div>
         </div>`;
       } else {
         html += `<div class="site-btn ${done?'done':''}" style="position:relative;">
@@ -494,6 +499,7 @@ function renderEntry(){
             <div class="name">${s.name}</div>
             <div class="meta">${ruleShortLabel(s.rule)}${todayLabel}${done?` ・入力${doneEntries.length}件`:''}</div>
           </div>
+          ${canAll?`<button type="button" class="chip" style="margin-top:6px;" onclick="event.stopPropagation();quickAllPresent('${s.id}')">全員出勤</button>`:''}
           <button type="button" class="link-btn" style="margin-top:6px;" onclick="event.stopPropagation();openOvertimeOnlyModal('${s.id}')">🌙 残業だけ登録</button>
         </div>`;
       }
@@ -643,6 +649,39 @@ window.quickToggleWorker = async (siteId, workerId) => {
       }];
     }
   }catch(e){ reportError("出勤登録", e); }
+  renderEntry();
+};
+// TOPの「全員出勤」: 中に入らず、その現場の担当全員を今日の出勤として一括登録（未入力の人だけ）
+window.quickAllPresent = async (siteId) => {
+  const site = state.sites.find(s=>s.id===siteId);
+  if(!site) return;
+  const d = state.currentDate;
+  const dateKey = ymd(d);
+  const monthKey = ym(d);
+  const manualH = state.manualHoliday[dateKey];
+  if(todayHoursFor(site, d, manualH)===0){ alert("今日はこの現場は休み（0H）の日です"); return; }
+  const sunHol = isSunOrHoliday(d, manualH);
+  const list = state.entries[monthKey] || [];
+  const doneIds = new Set(list.filter(e=>e.siteId===siteId && e.date===dateKey).map(e=>e.workerId));
+  const people = workersForSite(site).filter(w=>!doneIds.has(w.id));
+  if(people.length===0){ alert("全員入力済みです"); return; }
+  const rule = site.rule;
+  const rows = people.map(w=>{
+    let hours = null;
+    if(rule.type==="fixed" || rule.type==="weekday") hours = hoursForWorker(rule, w.id, d.getDay(), d, manualH);
+    return {
+      date:dateKey, site_id:siteId, worker_id:w.id, worker_name:w.name,
+      hours, night:false, overtime:0, holiday_overtime: !!(w.alwaysHolidayOvertime && sunHol), role:null, band:null
+    };
+  });
+  try{
+    const inserted = await sb("demen_entries", { method:"POST", body: rows });
+    state.entries[monthKey] = [...list, ...inserted.map(row=>({
+      id:row.id, date:row.date, siteId:row.site_id, workerId:row.worker_id, workerName:row.worker_name,
+      hours: row.hours!=null?Number(row.hours):null, night:row.night, overtime:Number(row.overtime||0),
+      holidayOvertime:row.holiday_overtime, role:row.role, band:row.band
+    }))];
+  }catch(e){ reportError("全員出勤の登録", e); }
   renderEntry();
 };
 window.quickRemoveFromRoster = async (siteId, workerId) => {

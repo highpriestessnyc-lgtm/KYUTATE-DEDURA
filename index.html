@@ -335,6 +335,8 @@ let state = {
   manualHoliday: {}, // key: yyyy-mm-dd -> true/false override
   siteSearch: "",
   quickMode: false,
+  missingAlerts: null, // つけ忘れチェック結果（null=未チェック）
+  missingCheckBusy: false,
   wageRate: 0,
   overtimeWageRate: 0,
 };
@@ -429,6 +431,7 @@ function render(){
 
 /* ---------- 入力タブ ---------- */
 function renderEntry(){
+  if(state.missingAlerts===null) checkMissingEntries();
   const d = state.currentDate;
   const key = ymd(d);
   const monthKey = ym(d);
@@ -451,6 +454,19 @@ function renderEntry(){
     <div class="holiday-toggle ${holiday?'on':''}" onclick="toggleHoliday()">
       ${holiday ? "🔶 休日扱い（土日祝）":"　平日扱い"}　tap で切替
     </div>
+    ${state.missingAlerts && state.missingAlerts.length ? `
+    <div class="card" style="border:1px solid var(--accent); margin-bottom:12px;">
+      <div style="font-weight:700; margin-bottom:6px;">⚠️ つけ忘れかも？（いつも入ってるのに空いてる日）</div>
+      ${state.missingAlerts.map(a=>`
+        <div class="entry-row">
+          <div class="jump-link" onclick="openMissingEntry('${a.siteId}','${a.date}')">
+            <span class="who" style="text-decoration:underline;">${a.date.slice(5).replace("-","/")}（${DOW[a.dow]}）</span>
+            <span class="detail">${a.siteName} はつけ忘れてませんか？</span>
+          </div>
+          <div class="remove-x" onclick="dismissMissing('${a.siteId}','${a.date}')">✕</div>
+        </div>`).join("")}
+      <div class="footer-note" style="margin-top:6px;">タップでその日のその現場の入力が開きます。現場が無かった日は✕で消せます。</div>
+    </div>` : ''}
     <div class="toggle-row" style="border-top:none; padding-top:2px;">
       <span>ワンタップ入力モード（現場カードに名前が直接出る）</span>
       <label class="switch"><input type="checkbox" id="quickModeToggle" ${state.quickMode?'checked':''} onchange="toggleQuickMode()"><span class="slider"></span></label>
@@ -684,6 +700,68 @@ window.quickAllPresent = async (siteId) => {
   }catch(e){ reportError("全員出勤の登録", e); }
   renderEntry();
 };
+// つけ忘れチェック: 過去14日で「いつもその曜日は入ってるのに空いてる」現場×日を拾う
+// 判定: その日の前3週の同じ曜日のうち2回以上入力があれば「いつも入ってる」とみなす（土日も同じ判定なので、土日が無い現場は鳴らない）
+async function checkMissingEntries(force){
+  if(state.missingCheckBusy) return;
+  if(state.missingAlerts!==null && !force) return;
+  state.missingCheckBusy = true;
+  try{
+    const today = new Date(); today.setHours(0,0,0,0);
+    const startD = new Date(today); startD.setDate(startD.getDate()-40);
+    const endD = new Date(today); endD.setDate(endD.getDate()-1);
+    let all = [], offset = 0;
+    while(true){
+      const rows = await sb(`demen_entries?select=site_id,date&date=gte.${ymd(startD)}&date=lte.${ymd(endD)}&limit=1000&offset=${offset}`);
+      all = all.concat(rows);
+      if(rows.length < 1000) break;
+      offset += 1000;
+    }
+    const bySiteDate = {};
+    all.forEach(r=>{ (bySiteDate[r.site_id] = bySiteDate[r.site_id] || new Set()).add(r.date); });
+    let dismissed = new Set();
+    try{ dismissed = new Set(JSON.parse(localStorage.getItem("demenDismissedMissing")||"[]")); }catch(e){}
+    const alerts = [];
+    for(let back=1; back<=14; back++){
+      const D = new Date(today); D.setDate(D.getDate()-back);
+      const dKey = ymd(D);
+      state.sites.forEach(site=>{
+        const set = bySiteDate[site.id];
+        if(set && set.has(dKey)) return;
+        if(todayHoursFor(site, D, undefined)===0) return; // その現場の休みの日
+        if(dismissed.has(`${site.id}|${dKey}`)) return;
+        let hits = 0;
+        [7,14,21].forEach(off=>{
+          const P = new Date(D); P.setDate(P.getDate()-off);
+          if(set && set.has(ymd(P))) hits++;
+        });
+        if(hits>=2) alerts.push({siteId:site.id, siteName:site.name, date:dKey, dow:D.getDay(), sortOrder:site.sortOrder||0});
+      });
+    }
+    alerts.sort((a,b)=> b.date.localeCompare(a.date) || a.sortOrder-b.sortOrder);
+    state.missingAlerts = alerts;
+  }catch(e){
+    state.missingAlerts = state.missingAlerts || [];
+  }
+  state.missingCheckBusy = false;
+  if(state.tab==="entry") renderEntry();
+}
+window.openMissingEntry = async (siteId, dateStr) => {
+  const parts = dateStr.split("-").map(Number);
+  state.currentDate = new Date(parts[0], parts[1]-1, parts[2]);
+  await loadEntriesForMonth(ym(state.currentDate));
+  renderEntry();
+  openEntryModal(siteId);
+};
+window.dismissMissing = (siteId, dateStr) => {
+  try{
+    const list = JSON.parse(localStorage.getItem("demenDismissedMissing")||"[]");
+    list.push(`${siteId}|${dateStr}`);
+    localStorage.setItem("demenDismissedMissing", JSON.stringify(list.slice(-500)));
+  }catch(e){}
+  state.missingAlerts = (state.missingAlerts||[]).filter(a=>!(a.siteId===siteId && a.date===dateStr));
+  renderEntry();
+};
 window.quickRemoveFromRoster = async (siteId, workerId) => {
   const site = state.sites.find(s=>s.id===siteId);
   if(!site) return;
@@ -814,6 +892,7 @@ window.saveOvertimeOnly = async (siteId) => {
     state.entries[monthKey] = (state.entries[monthKey]||[]).concat(mapped);
     closeModal();
     renderEntry();
+    checkMissingEntries(true);
     if(skipped>0) alert(`${skipped}名は既に登録済みのためスキップしました。`);
   }catch(e){ reportError("残業の保存", e); }
 };
@@ -1202,6 +1281,7 @@ window.saveEntryModal = async (siteId) => {
     state.entries[monthKey] = (state.entries[monthKey]||[]).concat(mapped);
     closeModal();
     renderEntry();
+    checkMissingEntries(true);
     if(skipped>0) alert(`${skipped}名は既に登録済みのためスキップしました。`);
   }catch(e){ reportError("出勤の保存", e); }
 };

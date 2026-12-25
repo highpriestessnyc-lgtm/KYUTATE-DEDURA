@@ -529,6 +529,13 @@ function renderEntry(){
 
   if(dayEntries.length>0){
     html += `<div class="cat-label">この日の入力済み一覧（残業を入れる時もここから）</div><div class="card">`;
+    const prevD = new Date(state.currentDate); prevD.setDate(prevD.getDate()-1);
+    const nextD = new Date(state.currentDate); nextD.setDate(nextD.getDate()+1);
+    html += `<div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+      <span class="detail">日付を間違えたら全員まとめて付け替え：</span>
+      <button type="button" class="chip" onclick="moveAllEntriesDate(-1)">全員を${prevD.getMonth()+1}/${prevD.getDate()}（${DOW[prevD.getDay()]}）へ</button>
+      <button type="button" class="chip" onclick="moveAllEntriesDate(1)">全員を${nextD.getMonth()+1}/${nextD.getDate()}（${DOW[nextD.getDay()]}）へ</button>
+    </div>`;
     dayEntries.forEach(e=>{
       const site = state.sites.find(s=>s.id===e.siteId);
       html += `<div class="entry-row" id="day-entry-${e.id}">
@@ -1422,6 +1429,48 @@ window.moveEntryDate = async (entryId, delta) => {
     else{ closeModal(); render(); }
     checkMissingEntries(true);
   }catch(err){ reportError("日付の付け替え", err); }
+};
+// その日の入力を全員まとめて別の日へ付け替える（例：26日につけたけど全員25日だった）
+window.moveAllEntriesDate = async (delta) => {
+  const d = state.currentDate;
+  const dateKey = ymd(d);
+  const monthKey = ym(d);
+  const targets = (state.entries[monthKey]||[]).filter(e=>e.date===dateKey);
+  if(targets.length===0) return;
+  const nd = new Date(d.getFullYear(), d.getMonth(), d.getDate()+delta);
+  const newKey = ymd(nd);
+  if(!confirm(`${d.getMonth()+1}/${d.getDate()} の入力 ${targets.length}件を全員 ${nd.getMonth()+1}/${nd.getDate()}（${DOW[nd.getDay()]}）へ付け替えますか？\n時間は付け替え先の曜日ルールで計算し直します。`)) return;
+  try{
+    const existing = await sb(`demen_entries?select=site_id,worker_id,band&date=eq.${newKey}&limit=1000`);
+    const existingKeys = new Set((existing||[]).map(r=>`${r.site_id}|${r.worker_id}|${r.band||''}`));
+    const sunHol = isSunOrHoliday(nd, state.manualHoliday[newKey]);
+    let moved = 0, skipped = 0;
+    const jobs = [];
+    targets.forEach(e=>{
+      if(existingKeys.has(`${e.siteId}|${e.workerId}|${e.band||''}`)){ skipped++; return; }
+      const site = state.sites.find(s=>s.id===e.siteId);
+      const w = state.workers.find(x=>x.id===e.workerId);
+      const body = {date:newKey, holiday_overtime: !!(w && w.alwaysHolidayOvertime && sunHol)};
+      if(site && (site.rule.type==="fixed"||site.rule.type==="weekday") && e.hours!=null && !e.doubleDay){
+        body.hours = hoursForWorker(site.rule, e.workerId, nd.getDay(), nd, state.manualHoliday[newKey]);
+      }
+      jobs.push(sb(`demen_entries?id=eq.${e.id}`, {method:"PATCH", prefer:"return=minimal", body}).then(()=>{
+        e.date = newKey;
+        if(body.hours!=null) e.hours = body.hours;
+        e.holidayOvertime = body.holiday_overtime;
+        moved++;
+      }));
+    });
+    await Promise.all(jobs);
+    const movedEntries = targets.filter(e=>e.date===newKey);
+    const movedIds = new Set(movedEntries.map(e=>e.id));
+    state.entries[monthKey] = (state.entries[monthKey]||[]).filter(e=>!movedIds.has(e.id));
+    const newMonth = ym(nd);
+    if(state.entries[newMonth]) state.entries[newMonth] = state.entries[newMonth].concat(movedEntries);
+    renderEntry();
+    checkMissingEntries(true);
+    alert(`${moved}件を ${nd.getMonth()+1}/${nd.getDate()} へ付け替えました。${skipped?`（付け替え先に既にあった${skipped}件はそのまま）`:''}`);
+  }catch(err){ reportError("全員の日付付け替え", err); }
 };
 
 /* ---------- 月次集計タブ ---------- */

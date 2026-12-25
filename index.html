@@ -1310,6 +1310,12 @@ window.openEntryEdit = (entryId) => {
   const site = state.sites.find(s=>s.id===e.siteId);
   const otOptions = Array.from({length:25}, (_,i)=>i*0.5)
     .map(v=>`<option value="${v}" ${Math.abs(v-(e.overtime||0))<0.01?'selected':''}>${v}H</option>`).join("");
+  // 日付の付け替えチップ（前後2日分を並べてタップで移動。プルダウンは使わない）
+  const [ey,em,ed] = e.date.split("-").map(Number);
+  const dateChips = [-2,-1,1,2].map(delta=>{
+    const nd = new Date(ey, em-1, ed+delta);
+    return `<span class="chip" onclick="moveEntryDate('${entryId}',${delta})">${nd.getMonth()+1}/${nd.getDate()}（${DOW[nd.getDay()]}）へ</span>`;
+  }).join("");
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this) closeEntryEdit()">
       <div class="modal">
@@ -1327,6 +1333,11 @@ window.openEntryEdit = (entryId) => {
         <div class="field" id="editOvertimeField" style="display:${e.overtime?'block':'none'};">
           <label>残業時間（H）　※タップでそのまま保存します</label>
           ${hoursPickerHtml("editOvertimeInput", e.overtime||1, otValuesFor(site), `saveEntryEdit('${entryId}')`)}
+        </div>
+        <div class="field">
+          <label>日付を間違えたら付け替え　※タップでそのまま移動します</label>
+          <div class="worker-list" style="margin-bottom:4px;">${dateChips}</div>
+          <div class="footer-note">付け替えると、その日の曜日ルールの時間で計算し直します。</div>
         </div>
         <div class="btnbar">
           <button class="btn ghost" onclick="closeEntryEdit()">キャンセル</button>
@@ -1374,6 +1385,43 @@ window.saveEntryEdit = async (entryId) => {
       render();
     }
   }catch(e){ reportError("出勤データの更新", e); }
+};
+// 入力済みを別の日へ付け替える（例：26日につけたけど本当は25日だった）
+window.moveEntryDate = async (entryId, delta) => {
+  const found = findEntryAnyMonth(entryId);
+  if(!found) return;
+  const e = found.entry;
+  const [y,m,dd] = e.date.split("-").map(Number);
+  const nd = new Date(y, m-1, dd+delta);
+  const newKey = ymd(nd);
+  const site = state.sites.find(s=>s.id===e.siteId);
+  const w = state.workers.find(x=>x.id===e.workerId);
+  try{
+    // 付け替え先に同じ人・同じ現場（同じ班）の入力が既にあれば止める（二重登録防止）
+    const dup = await sb(`demen_entries?select=id,band&date=eq.${newKey}&site_id=eq.${e.siteId}&worker_id=eq.${e.workerId}`);
+    if((dup||[]).some(r=>r.id!==entryId && (r.band||null)===(e.band||null))){
+      alert(`付け替え先（${nd.getMonth()+1}/${nd.getDate()}）に、同じ人の入力が既にあります。先にそちらを確認してください。`);
+      return;
+    }
+    const sunHol = isSunOrHoliday(nd, state.manualHoliday[newKey]);
+    const body = {date:newKey, holiday_overtime: !!(w && w.alwaysHolidayOvertime && sunHol)};
+    // 固定・曜日別ルールは、付け替え先の曜日の時間で計算し直す（2日分はそのまま）
+    if(site && (site.rule.type==="fixed"||site.rule.type==="weekday") && e.hours!=null && !e.doubleDay){
+      body.hours = hoursForWorker(site.rule, e.workerId, nd.getDay(), nd, state.manualHoliday[newKey]);
+    }
+    await sb(`demen_entries?id=eq.${entryId}`, {method:"PATCH", prefer:"return=minimal", body});
+    state.entries[found.monthKey] = (state.entries[found.monthKey]||[]).filter(x=>x.id!==entryId);
+    e.date = newKey;
+    if(body.hours!=null) e.hours = body.hours;
+    e.holidayOvertime = body.holiday_overtime;
+    const newMonth = ym(nd);
+    if(state.entries[newMonth]) state.entries[newMonth].push(e);
+    const backId = window._editReturnDetailId;
+    window._editReturnDetailId = null;
+    if(backId){ render(); openWorkerDetail(backId); }
+    else{ closeModal(); render(); }
+    checkMissingEntries(true);
+  }catch(err){ reportError("日付の付け替え", err); }
 };
 
 /* ---------- 月次集計タブ ---------- */
